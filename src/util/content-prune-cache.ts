@@ -115,7 +115,7 @@ export function computeCodeAndDataHash(rootDir: string): string {
 		"pnpm-lock.yaml",
 		"astro.config.ts",
 		"tsconfig.json",
-		"openapi-schema.lock",
+		"openapi.lock.json",
 	];
 	for (const rel of rootFiles) {
 		const full = path.join(rootDir, rel);
@@ -158,6 +158,23 @@ export function computeCodeAndDataHash(rootDir: string): string {
 	hash.update(`DEPLOYMENT_ENV=${process.env.DEPLOYMENT_ENV ?? "preview"}\0`);
 	hash.update(`OPENAPI_SCHEMA=${process.env.OPENAPI_SCHEMA ?? ""}\0`);
 	return hash.digest("hex");
+}
+
+/**
+ * Compute a deterministic digest over all `src/content/partials/**` files so
+ * RSS HTML/feed caches invalidate whenever a shared partial changes.
+ */
+export function computePartialsHash(rootDir: string): string {
+	const hash = createHash("sha256");
+	const partialsDir = path.join(rootDir, "src/content/partials");
+	for (const full of walkFilesSorted(partialsDir)) {
+		const rel = path.relative(rootDir, full).replaceAll("\\", "/");
+		hash.update(rel);
+		hash.update("\0");
+		hash.update(fs.readFileSync(full));
+		hash.update("\0");
+	}
+	return hash.digest("hex").slice(0, 16);
 }
 
 function scanContentFiles(
@@ -343,8 +360,9 @@ export class ContentPruneCoordinator {
 		this.#rssCacheFile = path.join(this.#dotAstroDir, RSS_CACHE_FILENAME);
 		this.#deploymentEnv = process.env.DEPLOYMENT_ENV ?? "preview";
 		this.#codeHash = computeCodeAndDataHash(rootDir);
-		// Expose codeHash to parallelPrerender worker threads for rss-html-cache.
+		// Expose hashes to parallelPrerender worker threads for rss-html-cache.
 		process.env.CF_DOCS_CODE_HASH = this.#codeHash;
+		process.env.CF_DOCS_PARTIALS_HASH = computePartialsHash(rootDir);
 	}
 
 	get isPrunedMode(): boolean {
@@ -560,15 +578,27 @@ export class ContentPruneCoordinator {
 			const baseName = path.basename(rel).replace(/\.(?:mdx|md)$/, "");
 			if (baseName) changedPartialNames.add(baseName);
 		}
+		let partialTouchedChangelog = false;
 		if (changedPartialNames.size > 0) {
+			// Changing any partial changes `CF_DOCS_PARTIALS_HASH`, which invalidates
+			// static RSS feed XML and any changelog entry using `<Render>`.
+			if (!this.#hasValidRssCache()) {
+				this.#fallbackReason = "missing rss-html-cache for partial edit";
+				return;
+			}
 			for (const rel of this.#currentContentFiles.keys()) {
-				if (keep.has(rel)) continue;
 				const text = fs.readFileSync(path.join(this.#rootDir, rel), "utf-8");
 				if (!text.includes("<Render")) continue;
+				if (rel.startsWith("src/content/changelog/")) {
+					keep.add(rel);
+				}
 				for (const name of changedPartialNames) {
 					if (text.includes(name)) {
 						keep.add(rel);
 						invalidatedContent.add(rel);
+						if (rel.startsWith("src/content/changelog/")) {
+							partialTouchedChangelog = true;
+						}
 						break;
 					}
 				}
@@ -579,7 +609,11 @@ export class ContentPruneCoordinator {
 		//    rendering unchanged changelog entries, and keep all changelog modules
 		//    (~1,550) plus <ProductChangelog> docs pages (~39) while still pruning
 		//    all ~8,650 unchanged docs and unrelated partials.
-		if (changedChangelogs.length > 0 || deletedChangelogs.length > 0) {
+		if (
+			changedChangelogs.length > 0 ||
+			deletedChangelogs.length > 0 ||
+			partialTouchedChangelog
+		) {
 			if (!this.#hasValidRssCache()) {
 				this.#fallbackReason = "missing rss-html-cache for changelog edit";
 				return;

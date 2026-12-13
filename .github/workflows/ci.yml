@@ -218,15 +218,15 @@ jobs:
           pnpm run build:incremental:parallel 2>&1 | tee build.log
           echo "succeeded=true" >> "$GITHUB_OUTPUT"
 
-      # Only same-repo pull requests run `publish-worker-preview` (the sole
-      # consumer of `dist`). Pack `dist` with multi-threaded zstd while
-      # deduplicating unmodified `src/assets` images (~145 MiB vs 2.1 GiB).
+      # Both `publish-worker-preview` (same-repo PRs) and `publish-production.yml`
+      # (`merge_group`) consume `dist`. Pack `dist` with multi-threaded zstd while
+      # deduplicating unmodified `src/assets` images (~146 MiB vs 2.1 GiB).
       - name: Pack build artifact
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: node bin/pack-dist-artifact.mjs pack "$RUNNER_TEMP/dist.tar.zst"
 
       - name: Upload build artifact
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: dist

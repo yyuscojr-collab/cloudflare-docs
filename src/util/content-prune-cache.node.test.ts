@@ -219,13 +219,27 @@ describe("ContentPruneCoordinator", () => {
 		const full = new ContentPruneCoordinator(root);
 		full.prepareBuild(noopLogger);
 		full.finishBuild(noopLogger);
+		const initialPartialsHash = process.env.CF_DOCS_PARTIALS_HASH;
 
-		// Partial edit should keep both the partial and docs referencing it.
+		// Seed a valid rss-html-cache (required for partial edits since RSS feeds
+		// invalidate when `CF_DOCS_PARTIALS_HASH` changes).
+		fs.writeFileSync(
+			path.join(root, "node_modules/.astro/rss-html-cache.v8"),
+			v8.serialize({
+				version: 1,
+				codeHash: full.codeHash,
+				entries: new Map([["changelog:workers/a:1", "<p>a</p>"]]),
+			}),
+		);
+
+		// Partial edit should keep both the partial and docs referencing it, and
+		// rotate `CF_DOCS_PARTIALS_HASH`.
 		fs.writeFileSync(
 			path.join(root, "src/content/partials/workers/note.mdx"),
 			"Updated shared note.\n",
 		);
 		const partialRun = new ContentPruneCoordinator(root);
+		expect(process.env.CF_DOCS_PARTIALS_HASH).not.toBe(initialPartialsHash);
 		partialRun.prepareBuild(noopLogger);
 		expect(partialRun.isPrunedMode).toBe(true);
 		expect(
@@ -330,5 +344,12 @@ describe("ContentPruneCoordinator", () => {
 		) as { entries: Map<string, string> };
 		expect(merged.entries.has("feed:index.xml:oldkey")).toBe(false);
 		expect(merged.entries.get("feed:index.xml:newkey")).toBe("<new/>");
+
+		// Modifying openapi.lock.json must change codeHash and force a full build.
+		fs.writeFileSync(path.join(root, "openapi.lock.json"), '{"sha":"abc"}\n');
+		const afterOpenApi = new ContentPruneCoordinator(root);
+		expect(afterOpenApi.codeHash).not.toBe(recovered.codeHash);
+		afterOpenApi.prepareBuild(noopLogger);
+		expect(afterOpenApi.isPrunedMode).toBe(false);
 	});
 });

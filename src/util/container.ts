@@ -41,6 +41,13 @@ function getRssCacheKey(
 	if (process.env.INCREMENTAL_BUILD !== "true") return null;
 	if (!process.env.CF_DOCS_CODE_HASH) return null;
 	if (!entry.digest) return null;
+	// Entries rendering shared `<Render>` partials depend on `src/content/partials/`
+	// in addition to their own source digest.
+	if (entry.body?.includes("<Render")) {
+		const partialsHash = process.env.CF_DOCS_PARTIALS_HASH;
+		if (!partialsHash) return null;
+		return `${entry.collection}:${entry.id}:${entry.digest}:p=${partialsHash}`;
+	}
 	return `${entry.collection}:${entry.id}:${entry.digest}`;
 }
 
@@ -107,6 +114,8 @@ export function buildRssFeedCacheKey(
 ): string | null {
 	if (process.env.INCREMENTAL_BUILD !== "true") return null;
 	if (!process.env.CF_DOCS_CODE_HASH) return null;
+	const partialsHash = process.env.CF_DOCS_PARTIALS_HASH;
+	if (!partialsHash) return null;
 	// Production builds resolve `liveUpdates` from full git history; skip feed
 	// caching on production if any note has `updates`, and include UTC day so
 	// future-dated entries/updates roll over on the right day.
@@ -118,6 +127,8 @@ export function buildRssFeedCacheKey(
 	hash.update(env);
 	hash.update("\0");
 	hash.update(todayUtc);
+	hash.update("\0");
+	hash.update(partialsHash);
 	hash.update("\0");
 	for (const note of notes) {
 		if (env === "production" && note.data.updates.length > 0) return null;
