@@ -571,7 +571,9 @@ export class ContentPruneCoordinator {
 			}
 		}
 
-		// 2. Partial edits: find every docs/changelog page referencing the partial.
+		// 2. Partial edits: transitively find every partial, docs page, and
+		//    changelog entry referencing a changed partial (including nested
+		//    partial -> partial -> page chains).
 		const changedPartialNames = new Set<string>();
 		for (const rel of [...changedPartials, ...deletedPartials]) {
 			if (this.#currentContentFiles.has(rel)) keep.add(rel);
@@ -586,20 +588,38 @@ export class ContentPruneCoordinator {
 				this.#fallbackReason = "missing rss-html-cache for partial edit";
 				return;
 			}
+			const renderFiles: Array<{ rel: string; text: string }> = [];
 			for (const rel of this.#currentContentFiles.keys()) {
 				const text = fs.readFileSync(path.join(this.#rootDir, rel), "utf-8");
 				if (!text.includes("<Render")) continue;
 				if (rel.startsWith("src/content/changelog/")) {
 					keep.add(rel);
 				}
-				for (const name of changedPartialNames) {
-					if (text.includes(name)) {
-						keep.add(rel);
-						invalidatedContent.add(rel);
-						if (rel.startsWith("src/content/changelog/")) {
-							partialTouchedChangelog = true;
+				renderFiles.push({ rel, text });
+			}
+			let expanded = true;
+			while (expanded) {
+				expanded = false;
+				for (const { rel, text } of renderFiles) {
+					if (invalidatedContent.has(rel)) continue;
+					for (const name of changedPartialNames) {
+						if (text.includes(name)) {
+							keep.add(rel);
+							invalidatedContent.add(rel);
+							if (rel.startsWith("src/content/changelog/")) {
+								partialTouchedChangelog = true;
+							}
+							if (rel.startsWith("src/content/partials/")) {
+								const baseName = path
+									.basename(rel)
+									.replace(/\.(?:mdx|md)$/, "");
+								if (baseName && !changedPartialNames.has(baseName)) {
+									changedPartialNames.add(baseName);
+									expanded = true;
+								}
+							}
+							break;
 						}
-						break;
 					}
 				}
 			}
@@ -624,7 +644,10 @@ export class ContentPruneCoordinator {
 			for (const rel of this.#currentContentFiles.keys()) {
 				if (!rel.startsWith("src/content/docs/")) continue;
 				const text = fs.readFileSync(path.join(this.#rootDir, rel), "utf-8");
-				if (text.includes("ProductChangelog")) keep.add(rel);
+				if (text.includes("ProductChangelog")) {
+					keep.add(rel);
+					if (partialTouchedChangelog) invalidatedContent.add(rel);
+				}
 			}
 		}
 

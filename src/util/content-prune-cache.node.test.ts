@@ -40,7 +40,11 @@ function makeTempProject(): string {
 	);
 	fs.writeFileSync(
 		path.join(dir, "src/content/partials/workers/note.mdx"),
-		"Shared note content.\n",
+		'Shared note content.\n<Render file="leaf-note" product="workers" />\n',
+	);
+	fs.writeFileSync(
+		path.join(dir, "src/content/partials/workers/leaf-note.mdx"),
+		"Nested leaf partial.\n",
 	);
 	fs.writeFileSync(
 		path.join(dir, "src/assets/diagram.png"),
@@ -232,16 +236,20 @@ describe("ContentPruneCoordinator", () => {
 			}),
 		);
 
-		// Partial edit should keep both the partial and docs referencing it, and
-		// rotate `CF_DOCS_PARTIALS_HASH`.
+		// Editing a nested leaf partial (guide -> note -> leaf-note) must
+		// transitively keep and invalidate both `note` and `guide`, and rotate
+		// `CF_DOCS_PARTIALS_HASH`.
 		fs.writeFileSync(
-			path.join(root, "src/content/partials/workers/note.mdx"),
-			"Updated shared note.\n",
+			path.join(root, "src/content/partials/workers/leaf-note.mdx"),
+			"Updated nested leaf partial.\n",
 		);
 		const partialRun = new ContentPruneCoordinator(root);
 		expect(process.env.CF_DOCS_PARTIALS_HASH).not.toBe(initialPartialsHash);
 		partialRun.prepareBuild(noopLogger);
 		expect(partialRun.isPrunedMode).toBe(true);
+		expect(
+			partialRun.keepModules.has("src/content/partials/workers/leaf-note.mdx"),
+		).toBe(true);
 		expect(
 			partialRun.keepModules.has("src/content/partials/workers/note.mdx"),
 		).toBe(true);
