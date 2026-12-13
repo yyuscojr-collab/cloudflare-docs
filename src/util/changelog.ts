@@ -19,7 +19,7 @@ import {
 	type CollectionEntry,
 } from "astro:content";
 import { sortByPubDateDesc } from "~/util/changelog-updates";
-import { entryToString } from "~/util/container";
+import { entryToString, flushRssHtmlCache } from "~/util/container";
 import { renderMarkdown } from "~/util/markdown";
 import { absolutizeUrls } from "~/util/rss";
 import { compareWarpVersions } from "~/util/warp-version";
@@ -221,5 +221,6 @@ export async function getRSSItems({
 		}),
 	);
 
+	flushRssHtmlCache();
 	return sortByPubDateDesc(itemsPerNote.flat());
 }

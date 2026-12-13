@@ -123,21 +123,26 @@ export class BuildTransformCache {
 	}
 
 	/**
-	 * Flush accessed entries to disk, pruning entries no longer referenced by
-	 * this build so the cache does not grow unbounded across commits.
+	 * Flush entries to disk. When `prune` is true (default), entries not
+	 * referenced during this build are dropped so the cache stays bounded.
 	 */
-	flush(): void {
+	flush(prune = true): void {
 		if (!this.#loaded) return;
 		if (this.#accessed.size === 0) return;
 
-		const pruned = this.#accessed.size !== this.#entries.size;
+		const pruned = prune && this.#accessed.size !== this.#entries.size;
 		if (!this.#dirty && !pruned) return;
 
-		const nextEntries = new Map<string, unknown>();
-		for (const key of this.#accessed) {
-			if (this.#entries.has(key)) {
-				nextEntries.set(key, this.#entries.get(key));
+		let nextEntries: Map<string, unknown>;
+		if (prune) {
+			nextEntries = new Map<string, unknown>();
+			for (const key of this.#accessed) {
+				if (this.#entries.has(key)) {
+					nextEntries.set(key, this.#entries.get(key));
+				}
 			}
+		} else {
+			nextEntries = this.#entries;
 		}
 
 		const payload: PersistedCache = {
@@ -376,12 +381,13 @@ export function createTransformCacheVitePlugin(
 /** Astro integration that flushes the transform cache once the build completes. */
 export function createTransformCacheIntegration(
 	cache: BuildTransformCache,
+	shouldPrune: () => boolean = () => true,
 ): AstroIntegration {
 	return {
 		name: "cf:transform-cache-flush",
 		hooks: {
 			"astro:build:done": ({ logger }) => {
-				cache.flush();
+				cache.flush(shouldPrune());
 				const { hits, misses, size } = cache.stats();
 				logger.info(
 					`transform cache: ${hits} hits, ${misses} misses (${size} entries)`,
