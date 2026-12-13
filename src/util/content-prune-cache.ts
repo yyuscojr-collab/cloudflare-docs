@@ -990,6 +990,13 @@ export class ContentPruneCoordinator {
 	}
 }
 
+function toJsStringLiteral(value: string): string {
+	return JSON.stringify(value)
+		.replaceAll("<", "\\u003c")
+		.replaceAll(String.fromCharCode(0x2028), "\\u2028")
+		.replaceAll(String.fromCharCode(0x2029), "\\u2029");
+}
+
 /**
  * Vite plugin that filters `.astro/content-modules.mjs` during pruned
  * incremental builds so Rolldown only bundles changed/affected `.mdx` modules.
@@ -1000,14 +1007,15 @@ export function createContentPruneVitePlugin(
 ): VitePlugin {
 	const targetFile = path
 		.join(rootDir, ".astro/content-modules.mjs")
-		.replaceAll("\\", "/");
+		.split(path.sep)
+		.join("/");
 
 	return {
 		name: "cf:content-prune",
 		enforce: "pre",
 		load(id) {
 			if (!coordinator.isPrunedMode) return null;
-			const normalized = id.replaceAll("\\", "/").replace(/\?.*$/, "");
+			const normalized = id.split(path.sep).join("/").replace(/\?.*$/, "");
 			if (normalized !== targetFile) return null;
 
 			const raw = fs.readFileSync(targetFile, "utf-8");
@@ -1024,7 +1032,7 @@ export function createContentPruneVitePlugin(
 					keptLines.push(trimmed.endsWith(",") ? trimmed : `${trimmed},`);
 				} else {
 					keptLines.push(
-						`[${JSON.stringify(relPath)}, () => { throw new Error("cf:pruned-content-miss:${relPath}"); }],`,
+						`[${toJsStringLiteral(relPath)}, () => { throw new Error(${toJsStringLiteral(`cf:pruned-content-miss:${relPath}`)}); }],`,
 					);
 				}
 			}
@@ -1037,8 +1045,8 @@ export function createContentPruneVitePlugin(
 			if (anchors.length > 0) {
 				const imports = anchors
 					.map((rel) => {
-						const abs = path.resolve(rootDir, rel).replaceAll("\\", "/");
-						return `import(${JSON.stringify(abs)})`;
+						const abs = path.resolve(rootDir, rel).split(path.sep).join("/");
+						return `import(${toJsStringLiteral(abs)})`;
 					})
 					.join(", ");
 				keptLines.push(
